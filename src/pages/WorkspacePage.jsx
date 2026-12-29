@@ -1,9 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import AnalysisPanel from '../components/AnalysisPanel';
+import HistoryPanel from '../components/HistoryPanel';
 import Navbar from '../components/Navbar';
 import WorkspaceTabs from '../components/WorkspaceTabs';
 import { WORKSPACE_TABS } from '../constants/workspaceTabs';
 import { analyzeClientRequest, submitClientResponse } from '../services/analysisApi';
+import {
+  createChecklistItems,
+  createManualChecklistItem,
+  reconcileChecklistItems,
+  setChecklistItemRemoved,
+  updateChecklistItem,
+} from '../services/checklistState';
+import { loadProjectHistory, saveProjectHistory } from '../services/projectHistory';
 import './WorkspacePage.css';
 
 const TAB_PLACEHOLDERS = {
@@ -38,12 +47,43 @@ export default function WorkspacePage() {
   const [originalRequest, setOriginalRequest] = useState('');
   const [clientResponse, setClientResponse] = useState('');
   const [activeTab, setActiveTab] = useState(WORKSPACE_TABS[0].id);
-  const [analysis, setAnalysis] = useState(null);
+  const [projects, setProjects] = useState([]);
+  const [project, setProject] = useState(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [isAnalysing, setIsAnalysing] = useState(false);
   const [loadingLabel, setLoadingLabel] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
   const currentPlaceholder = TAB_PLACEHOLDERS[activeTab];
+
+  useEffect(() => {
+    try {
+      const savedProjects = loadProjectHistory().sort(
+        (left, right) => new Date(right.updatedAt) - new Date(left.updatedAt),
+      );
+      setProjects(savedProjects);
+      if (savedProjects.length) {
+        setProject(savedProjects[0]);
+        setOriginalRequest(savedProjects[0].originalRequest);
+      }
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  }, []);
+
+  const persistProject = (updatedProject) => {
+    const updatedProjects = [
+      updatedProject,
+      ...projects.filter((savedProject) => savedProject.id !== updatedProject.id),
+    ].sort((left, right) => new Date(right.updatedAt) - new Date(left.updatedAt));
+    setProject(updatedProject);
+    setProjects(updatedProjects);
+    try {
+      saveProjectHistory(updatedProjects);
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  };
 
   const handleAnalyseRequest = async () => {
     const trimmed = originalRequest.trim();
@@ -58,7 +98,21 @@ export default function WorkspacePage() {
 
     try {
       const result = await analyzeClientRequest(trimmed);
-      setAnalysis(result);
+      const now = new Date().toISOString();
+      const id =
+        globalThis.crypto?.randomUUID?.() ||
+        `project-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      setHistoryOpen(false);
+      persistProject({
+        id,
+        projectName: (result.projectBrief.projectOverview || trimmed).slice(0, 100),
+        originalRequest: trimmed,
+        analysis: result,
+        checklistItems: createChecklistItems(result.checklist),
+        clientResponses: [],
+        createdAt: now,
+        updatedAt: now,
+      });
     } catch (err) {
       setErrorMessage(err.message || 'Failed to analyse the client request.');
     } finally {
@@ -71,7 +125,7 @@ export default function WorkspacePage() {
     const trimmedRequest = originalRequest.trim();
     const trimmedResponse = clientResponse.trim();
 
-    if (!trimmedRequest || !analysis) {
+    if (!trimmedRequest || !project) {
       setErrorMessage('Please analyse an Original Client Request before submitting a client answer.');
       return;
     }
@@ -88,10 +142,23 @@ export default function WorkspacePage() {
     try {
       const updated = await submitClientResponse({
         originalRequest: trimmedRequest,
-        previousAnalysis: analysis,
+        previousAnalysis: project.analysis,
         clientResponse: trimmedResponse,
       });
-      setAnalysis(updated);
+      const now = new Date().toISOString();
+      persistProject({
+        ...project,
+        analysis: updated,
+        checklistItems: reconcileChecklistItems(
+          project.checklistItems,
+          updated.checklist,
+        ),
+        clientResponses: [
+          ...(project.clientResponses || []),
+          { response: trimmedResponse, createdAt: now },
+        ],
+        updatedAt: now,
+      });
       setClientResponse('');
     } catch (err) {
       setErrorMessage(err.message || 'Failed to update analysis with client response.');
@@ -101,9 +168,79 @@ export default function WorkspacePage() {
     }
   };
 
+  const handleChecklistChange = (id, changes) => {
+    if (!project) return;
+    persistProject({
+      ...project,
+      checklistItems: updateChecklistItem(project.checklistItems, id, changes),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleChecklistRemove = (id) => {
+    if (!project) return;
+    persistProject({
+      ...project,
+      checklistItems: setChecklistItemRemoved(project.checklistItems, id, true),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleChecklistRestore = (id) => {
+    if (!project) return;
+    persistProject({
+      ...project,
+      checklistItems: setChecklistItemRemoved(project.checklistItems, id, false),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleChecklistAdd = (requirement, status) => {
+    if (!project) return;
+    persistProject({
+      ...project,
+      checklistItems: [
+        ...project.checklistItems,
+        createManualChecklistItem(requirement, status),
+      ],
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleOpenProject = (savedProject) => {
+    setProject(savedProject);
+    setOriginalRequest(savedProject.originalRequest);
+    setClientResponse('');
+    setActiveTab('overview');
+    setHistoryOpen(false);
+    setErrorMessage('');
+  };
+
+  const handleDeleteProject = (savedProject) => {
+    if (!window.confirm(`Delete "${savedProject.projectName}" from project history?`)) {
+      return;
+    }
+    const updatedProjects = projects.filter((item) => item.id !== savedProject.id);
+    try {
+      saveProjectHistory(updatedProjects);
+      setProjects(updatedProjects);
+      if (project?.id === savedProject.id) {
+        setProject(null);
+        setOriginalRequest('');
+        setClientResponse('');
+      }
+    } catch (error) {
+      setErrorMessage(error.message);
+    }
+  };
+
   return (
     <div className="br-workspace">
-      <Navbar variant="workspace" />
+      <Navbar
+        variant="workspace"
+        isHistory={historyOpen}
+        onHistory={() => setHistoryOpen((open) => !open)}
+      />
 
       <main className="br-workspace__main">
         <div className="br-workspace__container">
@@ -121,6 +258,14 @@ export default function WorkspacePage() {
             </div>
           ) : null}
 
+          {historyOpen ? (
+            <HistoryPanel
+              projects={projects}
+              onOpen={handleOpenProject}
+              onDelete={handleDeleteProject}
+            />
+          ) : (
+            <>
           {/* Top Input Section: Original Client Request */}
           <section className="br-card br-card--primary" aria-labelledby="original-request-heading">
             <div className="br-card__header">
@@ -182,9 +327,9 @@ export default function WorkspacePage() {
                 type="button"
                 className="br-btn br-btn--client-answer"
                 onClick={handleClientResponseSubmit}
-                disabled={isAnalysing || !analysis}
+                disabled={isAnalysing || !project}
                 title={
-                  analysis
+                  project
                     ? 'Update all tabs using this client response'
                     : 'Analyse an Original Client Request first'
                 }
@@ -205,13 +350,20 @@ export default function WorkspacePage() {
             >
               <AnalysisPanel
                 activeTab={activeTab}
-                analysis={analysis}
+                analysis={project?.analysis || null}
+                checklistItems={project?.checklistItems || []}
+                onChecklistChange={handleChecklistChange}
+                onChecklistRemove={handleChecklistRemove}
+                onChecklistRestore={handleChecklistRestore}
+                onChecklistAdd={handleChecklistAdd}
                 isLoading={isAnalysing}
                 loadingLabel={loadingLabel}
                 placeholder={currentPlaceholder}
               />
             </div>
           </section>
+            </>
+          )}
         </div>
       </main>
     </div>

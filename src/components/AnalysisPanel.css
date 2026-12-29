@@ -159,7 +159,7 @@
 
 .br-checklist__row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 16px 18px;
@@ -168,16 +168,181 @@
   border-radius: var(--radius-md);
 }
 
+.br-checklist__row--manual {
+  border-left: 4px solid var(--marigold);
+  background-color: var(--marigold-soft);
+}
+
+.br-checklist__row--removed {
+  border-color: #AEB6BD;
+  background-color: #D4D9DE;
+  color: #4F5962;
+}
+
+.br-checklist__row--removed .br-checklist__req,
+.br-checklist__row--removed .br-checklist__desc,
+.br-checklist__row--removed .br-checklist__source {
+  color: #4F5962;
+}
+
 .br-checklist__main {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex: 1;
+  min-width: 0;
 }
 
 .br-checklist__req {
   font-weight: 600;
   font-size: 0.95rem;
   color: var(--deep-aubergine);
+}
+
+.br-checklist__edit {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--deep-aubergine);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.br-checklist__edit:hover,
+.br-checklist__edit:focus {
+  border-color: var(--border-color);
+  background: var(--bg-surface);
+  outline: none;
+}
+
+.br-checklist__source {
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.br-checklist__controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.br-checklist__status-select {
+  min-height: 36px;
+  padding: 6px 28px 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface);
+  color: var(--deep-aubergine);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.br-checklist-heading,
+.br-view-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.br-checklist-heading .br-section-heading {
+  margin-bottom: 4px;
+}
+
+.br-checklist-add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+}
+
+.br-checklist-add .br-checklist__edit {
+  flex: 1 1 240px;
+  border-color: var(--border-color);
+  background: var(--bg-surface);
+}
+
+.br-removed-items {
+  margin-top: 12px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border-color);
+}
+
+.br-removed-items > .br-section-heading {
+  color: #4F5962;
+}
+
+.br-inline-btn,
+.br-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 7px 13px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--deep-aubergine);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.br-inline-btn:hover,
+.br-action-btn:hover:not(:disabled) {
+  border-color: var(--deep-aubergine);
+  background: var(--deep-aubergine-soft);
+}
+
+.br-action-btn--primary {
+  border-color: var(--deep-aubergine);
+  background: var(--deep-aubergine);
+  color: #FFFFFF;
+}
+
+.br-action-btn--primary:hover:not(:disabled) {
+  background: var(--deep-aubergine-hover);
+  color: #FFFFFF;
+}
+
+.br-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.br-copy-notice {
+  flex: 1;
+  min-height: 1.4em;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+}
+
+.br-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .br-checklist__desc {
@@ -227,6 +392,11 @@
   border-radius: var(--radius-md);
 }
 
+.br-question-item__body {
+  flex: 1;
+  min-width: 0;
+}
+
 .br-question-item__num {
   flex-shrink: 0;
   width: 28px;
@@ -264,6 +434,10 @@
   font-size: 0.96rem;
   color: var(--text-primary);
   line-height: 1.65;
+}
+
+.br-brief-section--full {
+  width: 100%;
 }
 
 .br-brief-grid {
@@ -325,5 +499,23 @@
   .br-checklist__row {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .br-checklist__controls {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .br-checklist-heading,
+  .br-view-actions {
+    align-items: flex-start;
+  }
+
+  .br-view-actions > button {
+    flex: 1 1 auto;
+  }
+
+  .br-copy-notice {
+    flex-basis: 100%;
   }
 }

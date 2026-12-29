@@ -1,3 +1,8 @@
+import { useState } from 'react';
+import {
+  downloadProjectBriefPdf,
+  formatProjectBrief,
+} from '../services/projectBriefExport';
 import './AnalysisPanel.css';
 
 function EmptyListNote({ text }) {
@@ -101,40 +106,190 @@ function EvidenceView({ evidence }) {
   );
 }
 
-function ChecklistView({ checklist }) {
-  if (checklist.length === 0) {
-    return <EmptyListNote text="No checklist items generated." />;
+async function copyText(text, setNotice) {
+  try {
+    if (!navigator.clipboard?.writeText) {
+      throw new Error('Clipboard access is unavailable.');
+    }
+    await navigator.clipboard.writeText(text);
+    setNotice('Copied to clipboard.');
+  } catch {
+    setNotice('Copy failed. Allow clipboard access in your browser and try again.');
   }
+}
+
+function ChecklistView({
+  checklistItems,
+  onChecklistChange,
+  onChecklistRemove,
+  onChecklistRestore,
+  onChecklistAdd,
+}) {
+  const [isAdding, setIsAdding] = useState(false);
+  const [newRequirement, setNewRequirement] = useState('');
+  const [newStatus, setNewStatus] = useState('To Be Confirmed');
+  const activeItems = checklistItems.filter((item) => !item.removed);
+  const removedItems = checklistItems.filter((item) => item.removed);
+
+  const addRequirement = (event) => {
+    event.preventDefault();
+    const requirement = newRequirement.trim();
+    if (!requirement) return;
+    onChecklistAdd(requirement, newStatus);
+    setNewRequirement('');
+    setNewStatus('To Be Confirmed');
+    setIsAdding(false);
+  };
+
+  const renderItem = (item, removed = false) => (
+    <div
+      key={item.id}
+      className={`br-checklist__row ${item.source === 'manual' ? 'br-checklist__row--manual' : ''} ${
+        removed ? 'br-checklist__row--removed' : ''
+      }`}
+    >
+      <div className="br-checklist__main">
+        {!removed ? (
+          <input
+            className="br-checklist__edit"
+            aria-label={`Edit requirement: ${item.requirement || 'Untitled requirement'}`}
+            value={item.requirement}
+            onChange={(event) =>
+              onChecklistChange(item.id, { requirement: event.target.value })
+            }
+          />
+        ) : (
+          <span className="br-checklist__req">{item.requirement}</span>
+        )}
+        {item.explanation ? (
+          <p className="br-checklist__desc">{item.explanation}</p>
+        ) : null}
+        <span className="br-checklist__source">
+          {item.source === 'manual' ? 'Added by you' : 'AI generated'}
+        </span>
+      </div>
+      <div className="br-checklist__controls">
+        {!removed ? (
+          <>
+            <label className="br-sr-only" htmlFor={`checklist-status-${item.id}`}>
+              Status for {item.requirement}
+            </label>
+            <select
+              id={`checklist-status-${item.id}`}
+              className="br-checklist__status-select"
+              value={item.status}
+              onChange={(event) =>
+                onChecklistChange(item.id, { status: event.target.value })
+              }
+            >
+              <option value="Confirmed">Confirmed</option>
+              <option value="To Be Confirmed">To Be Confirmed</option>
+            </select>
+            <button
+              type="button"
+              className="br-inline-btn"
+              onClick={() => onChecklistRemove(item.id)}
+              aria-label={`Remove ${item.requirement}`}
+            >
+              Remove
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="br-inline-btn"
+            onClick={() => onChecklistRestore(item.id)}
+          >
+            Restore
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div className="br-analysis">
-      <div className="br-checklist">
-        {checklist.map((item, idx) => {
-          const isConfirmed = item.status === 'Confirmed';
-          return (
-            <div key={idx} className="br-checklist__row">
-              <div className="br-checklist__main">
-                <span className="br-checklist__req">{item.requirement}</span>
-                {item.explanation ? (
-                  <p className="br-checklist__desc">{item.explanation}</p>
-                ) : null}
-              </div>
-              <span
-                className={`br-status-pill ${
-                  isConfirmed ? 'br-status-pill--confirmed' : 'br-status-pill--pending'
-                }`}
-              >
-                {item.status}
-              </span>
-            </div>
-          );
-        })}
+      <div className="br-checklist-heading">
+        <div>
+          <h3 className="br-section-heading">Requirements</h3>
+          <p className="br-analysis__empty-note">Edit text or status; changes are saved automatically.</p>
+        </div>
+        <button
+          type="button"
+          className="br-action-btn br-action-btn--primary"
+          onClick={() => setIsAdding((current) => !current)}
+        >
+          Add Requirement
+        </button>
       </div>
+
+      {isAdding ? (
+        <form className="br-checklist-add" onSubmit={addRequirement}>
+          <label className="br-sr-only" htmlFor="new-checklist-requirement">
+            Requirement
+          </label>
+          <input
+            id="new-checklist-requirement"
+            className="br-checklist__edit"
+            autoFocus
+            value={newRequirement}
+            onChange={(event) => setNewRequirement(event.target.value)}
+            placeholder="Enter a requirement"
+          />
+          <label className="br-sr-only" htmlFor="new-checklist-status">
+            Requirement status
+          </label>
+          <select
+            id="new-checklist-status"
+            className="br-checklist__status-select"
+            value={newStatus}
+            onChange={(event) => setNewStatus(event.target.value)}
+          >
+            <option value="Confirmed">Confirmed</option>
+            <option value="To Be Confirmed">To Be Confirmed</option>
+          </select>
+          <button
+            type="submit"
+            className="br-action-btn br-action-btn--primary"
+            disabled={!newRequirement.trim()}
+          >
+            Add
+          </button>
+          <button
+            type="button"
+            className="br-action-btn"
+            onClick={() => setIsAdding(false)}
+          >
+            Cancel
+          </button>
+        </form>
+      ) : null}
+
+      <div className="br-checklist">
+        {activeItems.length ? (
+          activeItems.map((item) => renderItem(item))
+        ) : (
+          <EmptyListNote text="No active requirements. Add one or restore a removed item." />
+        )}
+      </div>
+
+      <section className="br-removed-items" aria-labelledby="removed-items-heading">
+        <h3 id="removed-items-heading" className="br-section-heading">
+          Removed Items
+        </h3>
+        <div className="br-checklist">
+          {removedItems.length ? (
+            removedItems.map((item) => renderItem(item, true))
+          ) : (
+            <EmptyListNote text="No removed requirements." />
+          )}
+        </div>
+      </section>
     </div>
   );
 }
 
-function QuestionsView({ questions }) {
+function QuestionsView({ questions, copyNotice, onCopy }) {
   if (questions.length === 0) {
     return (
       <div className="br-analysis">
@@ -145,6 +300,23 @@ function QuestionsView({ questions }) {
 
   return (
     <div className="br-analysis">
+      <div className="br-view-actions">
+        <span className="br-copy-notice" role="status" aria-live="polite">
+          {copyNotice}
+        </span>
+        <button
+          type="button"
+          className="br-action-btn br-action-btn--primary"
+          onClick={() =>
+            onCopy(
+              questions.map((item, index) => `${index + 1}. ${item.question}`).join('\n'),
+              'all',
+            )
+          }
+        >
+          Copy all Questions
+        </button>
+      </div>
       <ol className="br-questions-list">
         {questions.map((item, idx) => (
           <li key={idx} className="br-question-item">
@@ -155,6 +327,14 @@ function QuestionsView({ questions }) {
                 <p className="br-question-item__reason">{item.reason}</p>
               ) : null}
             </div>
+            <button
+              type="button"
+              className="br-inline-btn"
+              onClick={() => onCopy(item.question, 'single')}
+              aria-label={`Copy question ${idx + 1}`}
+            >
+              Copy
+            </button>
           </li>
         ))}
       </ol>
@@ -179,9 +359,28 @@ function BriefSectionList({ title, items }) {
   );
 }
 
-function ProjectBriefView({ projectBrief }) {
+function ProjectBriefView({ projectBrief, copyNotice, onCopy, onDownload }) {
   return (
     <div className="br-analysis br-brief">
+      <div className="br-view-actions">
+        <span className="br-copy-notice" role="status" aria-live="polite">
+          {copyNotice}
+        </span>
+        <button
+          type="button"
+          className="br-action-btn"
+          onClick={() => onCopy(formatProjectBrief(projectBrief))}
+        >
+          Copy Project Brief
+        </button>
+        <button
+          type="button"
+          className="br-action-btn br-action-btn--primary"
+          onClick={onDownload}
+        >
+          Download as PDF
+        </button>
+      </div>
       <div className="br-brief-section br-brief-section--full">
         <h3 className="br-section-heading">Project Overview</h3>
         <p className="br-brief-overview">{projectBrief.projectOverview}</p>
@@ -202,7 +401,38 @@ function ProjectBriefView({ projectBrief }) {
   );
 }
 
-export default function AnalysisPanel({ activeTab, analysis, isLoading, loadingLabel, placeholder }) {
+export default function AnalysisPanel({
+  activeTab,
+  analysis,
+  checklistItems,
+  onChecklistChange,
+  onChecklistRemove,
+  onChecklistRestore,
+  onChecklistAdd,
+  isLoading,
+  loadingLabel,
+  placeholder,
+}) {
+  const [copyNotice, setCopyNotice] = useState('');
+
+  const handleCopy = (text, kind) => {
+    copyText(text, setCopyNotice);
+    if (kind === 'all') {
+      setCopyNotice('Copying questions...');
+    } else if (kind === 'single') {
+      setCopyNotice('Copying question...');
+    }
+  };
+
+  const handleDownload = () => {
+    try {
+      downloadProjectBriefPdf(analysis.projectBrief);
+      setCopyNotice('PDF downloaded.');
+    } catch (error) {
+      setCopyNotice(`PDF download failed: ${error.message}`);
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="br-output-panel br-output-panel--centered">
@@ -233,10 +463,29 @@ export default function AnalysisPanel({ activeTab, analysis, isLoading, loadingL
     <div className="br-output-panel">
       {activeTab === 'overview' && <OverviewView overview={analysis.overview} />}
       {activeTab === 'evidence' && <EvidenceView evidence={analysis.evidence} />}
-      {activeTab === 'checklist' && <ChecklistView checklist={analysis.checklist} />}
-      {activeTab === 'questions' && <QuestionsView questions={analysis.questions} />}
+      {activeTab === 'checklist' && (
+        <ChecklistView
+          checklistItems={checklistItems}
+          onChecklistChange={onChecklistChange}
+          onChecklistRemove={onChecklistRemove}
+          onChecklistRestore={onChecklistRestore}
+          onChecklistAdd={onChecklistAdd}
+        />
+      )}
+      {activeTab === 'questions' && (
+        <QuestionsView
+          questions={analysis.questions}
+          copyNotice={copyNotice}
+          onCopy={handleCopy}
+        />
+      )}
       {activeTab === 'project-brief' && (
-        <ProjectBriefView projectBrief={analysis.projectBrief} />
+        <ProjectBriefView
+          projectBrief={analysis.projectBrief}
+          copyNotice={copyNotice}
+          onCopy={(text) => handleCopy(text)}
+          onDownload={handleDownload}
+        />
       )}
     </div>
   );

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import Logo from './Logo';
 import './Navbar.css';
 
-export default function Navbar({ variant = 'landing' }) {
+export default function Navbar({ variant = 'landing', isHistory = false, onHistory }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const navigate = useNavigate();
 
@@ -85,7 +85,8 @@ export default function Navbar({ variant = 'landing' }) {
               <button
                 type="button"
                 className="br-btn br-btn--history"
-                title="History (coming soon)"
+                title={isHistory ? 'Return to workspace' : 'Open project history'}
+                onClick={onHistory}
               >
                 <svg
                   width="16"
@@ -102,7 +103,7 @@ export default function Navbar({ variant = 'landing' }) {
                   <path d="M3 3v5h5" />
                   <path d="M12 7v5l4 2" />
                 </svg>
-                <span>History</span>
+                <span>{isHistory ? 'Workspace' : 'History'}</span>
               </button>
             </div>
           </>

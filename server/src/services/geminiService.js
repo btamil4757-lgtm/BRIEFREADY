@@ -125,7 +125,7 @@ export async function analyzeBriefRequest({ originalRequest, previousAnalysis, c
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
 
   const input = buildPrompt({ originalRequest, previousAnalysis, clientResponse });
 
@@ -134,8 +134,11 @@ export async function analyzeBriefRequest({ originalRequest, previousAnalysis, c
       model,
       input,
       system_instruction: SYSTEM_INSTRUCTION,
-      response_format: BRIEF_ANALYSIS_SCHEMA,
-      response_mime_type: 'application/json',
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: BRIEF_ANALYSIS_SCHEMA,
+      },
       store: false,
       generation_config: {
         temperature: 0.2,

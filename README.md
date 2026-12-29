@@ -12,6 +12,9 @@ The platform analyzes user-provided project descriptions, identifies missing inf
 - Identification of missing and unclear requirements
 - Structured project brief generation
 - Interactive requirement clarification
+- Editable checklist items with add, archive, restore, and status controls
+- Persistent project history stored locally in the browser
+- Copyable clarification questions and project briefs, plus selectable-text PDF export
 - Evidence-first analysis
 
 ## Technology Stack
