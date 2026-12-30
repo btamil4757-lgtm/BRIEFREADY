@@ -116,9 +116,16 @@ function asStringArray(value, fieldName) {
   if (!Array.isArray(value)) {
     throw new InvalidAIResponseError(`Expected "${fieldName}" to be an array.`);
   }
+  const seen = new Set();
   return value
     .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter(Boolean);
+    .filter((item) => {
+      if (!item) return false;
+      const key = item.replace(/\s+/g, ' ').toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 function asNonEmptyString(value, fallback = '') {
@@ -155,6 +162,7 @@ export function validateAndNormalizeAnalysis(raw) {
   if (!Array.isArray(checklist)) {
     throw new InvalidAIResponseError('Missing "checklist" array in AI response.');
   }
+  const seenChecklist = new Set();
   const normalizedChecklist = checklist
     .filter((item) => item && typeof item === 'object')
     .map((item) => ({
@@ -162,18 +170,31 @@ export function validateAndNormalizeAnalysis(raw) {
       status: item.status === 'Confirmed' ? 'Confirmed' : 'To Be Confirmed',
       explanation: asNonEmptyString(item.explanation),
     }))
-    .filter((item) => item.requirement);
+    .filter((item) => {
+      if (!item.requirement) return false;
+      const key = item.requirement.replace(/\s+/g, ' ').toLowerCase();
+      if (seenChecklist.has(key)) return false;
+      seenChecklist.add(key);
+      return true;
+    });
 
   if (!Array.isArray(questions)) {
     throw new InvalidAIResponseError('Missing "questions" array in AI response.');
   }
+  const seenQuestions = new Set();
   const normalizedQuestions = questions
     .filter((item) => item && typeof item === 'object')
     .map((item) => ({
       question: asNonEmptyString(item.question),
       reason: asNonEmptyString(item.reason),
     }))
-    .filter((item) => item.question);
+    .filter((item) => {
+      if (!item.question) return false;
+      const key = item.question.replace(/\s+/g, ' ').toLowerCase();
+      if (seenQuestions.has(key)) return false;
+      seenQuestions.add(key);
+      return true;
+    });
 
   if (!projectBrief || typeof projectBrief !== 'object') {
     throw new InvalidAIResponseError('Missing "projectBrief" section in AI response.');

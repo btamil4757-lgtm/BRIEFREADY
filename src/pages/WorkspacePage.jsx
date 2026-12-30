@@ -62,10 +62,6 @@ export default function WorkspacePage() {
         (left, right) => new Date(right.updatedAt) - new Date(left.updatedAt),
       );
       setProjects(savedProjects);
-      if (savedProjects.length) {
-        setProject(savedProjects[0]);
-        setOriginalRequest(savedProjects[0].originalRequest);
-      }
     } catch (error) {
       setErrorMessage(error.message);
     }
