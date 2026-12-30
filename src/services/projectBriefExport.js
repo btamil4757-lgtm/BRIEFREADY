@@ -186,6 +186,14 @@ export function createProjectBriefPdf(brief) {
   return pdf;
 }
 
+export function createProjectBriefPdfFilename(date = new Date()) {
+  const timestamp = date
+    .toISOString()
+    .replace(/[-:T]/g, '')
+    .replace(/\.(\d{3})Z$/, '-$1');
+  return `BriefReady-Project-Brief-${timestamp}.pdf`;
+}
+
 export function downloadProjectBriefPdf(brief) {
   if (!globalThis.URL?.createObjectURL || !globalThis.document) {
     throw new Error('PDF downloads are not available in this browser.');
@@ -195,7 +203,7 @@ export function downloadProjectBriefPdf(brief) {
   const url = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'BriefReady-Project-Brief.pdf';
+  link.download = createProjectBriefPdfFilename();
   document.body.append(link);
   link.click();
   link.remove();

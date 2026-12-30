@@ -1,3 +1,15 @@
+export const REQUIREMENT_CATEGORIES = [
+  'Objective',
+  'Feature',
+  'Content',
+  'Design',
+  'Technical',
+  'Timeline',
+  'Deliverable',
+  'Constraint',
+  'Other',
+];
+
 function createId() {
   return globalThis.crypto?.randomUUID?.() || `checklist-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
@@ -15,6 +27,9 @@ function createAIItem(item) {
     requirement: item.requirement,
     status: item.status,
     explanation: item.explanation || '',
+    sourceTurn: item.source || 'Request v1',
+    quote: item.quote || '',
+    category: item.category || 'Other',
     textEdited: false,
     statusEdited: false,
     removed: false,
@@ -25,15 +40,18 @@ export function createChecklistItems(items = []) {
   return items.map(createAIItem);
 }
 
-export function createManualChecklistItem(requirement, status) {
+export function createManualChecklistItem({ title, category, status }) {
   return {
     id: createId(),
     source: 'manual',
-    originalRequirement: requirement,
+    originalRequirement: title,
     originalStatus: status,
-    requirement,
+    requirement: title,
     status,
     explanation: '',
+    sourceTurn: 'Added by you',
+    quote: '',
+    category,
     textEdited: false,
     statusEdited: false,
     removed: false,
@@ -65,6 +83,9 @@ export function reconcileChecklistItems(existingItems = [], incomingItems = []) 
       requirement: previous.textEdited ? previous.requirement : incoming.requirement,
       status: previous.statusEdited ? previous.status : incoming.status,
       explanation: incoming.explanation || '',
+      sourceTurn: incoming.source || previous.sourceTurn,
+      quote: incoming.quote || previous.quote,
+      category: incoming.category || previous.category,
     };
   });
 

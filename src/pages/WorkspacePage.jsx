@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import AnalysisPanel from '../components/AnalysisPanel';
-import HistoryPanel from '../components/HistoryPanel';
+import AnalysisLoading from '../components/AnalysisLoading';
 import Navbar from '../components/Navbar';
 import WorkspaceTabs from '../components/WorkspaceTabs';
 import { WORKSPACE_TABS } from '../constants/workspaceTabs';
@@ -12,7 +12,6 @@ import {
   setChecklistItemRemoved,
   updateChecklistItem,
 } from '../services/checklistState';
-import { loadProjectHistory, saveProjectHistory } from '../services/projectHistory';
 import './WorkspacePage.css';
 
 const TAB_PLACEHOLDERS = {
@@ -43,46 +42,82 @@ const TAB_PLACEHOLDERS = {
   },
 };
 
+function OriginalRequestPanel({ sourceTurns, highlightedEvidence }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const highlightRef = useRef(null);
+
+  useEffect(() => {
+    if (highlightedEvidence && isExpanded) {
+      highlightRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightedEvidence, isExpanded]);
+
+  const renderTurnText = (turn) => {
+    const quote = highlightedEvidence?.source === turn.source
+      ? highlightedEvidence.quote
+      : '';
+    const quoteStart = quote ? turn.text.indexOf(quote) : -1;
+    if (quoteStart < 0) return turn.text;
+
+    return (
+      <>
+        {turn.text.slice(0, quoteStart)}
+        <mark ref={highlightRef} className="br-original-request__highlight">
+          {quote}
+        </mark>
+        {turn.text.slice(quoteStart + quote.length)}
+      </>
+    );
+  };
+
+  return (
+    <section className="br-original-request" aria-label="Original Request reference">
+      <button
+        type="button"
+        className="br-original-request__toggle"
+        aria-expanded={isExpanded}
+        onClick={() => setIsExpanded((expanded) => !expanded)}
+      >
+        <span>Original Request</span>
+        <span className="br-original-request__meta">
+          {sourceTurns.length} source {sourceTurns.length === 1 ? 'turn' : 'turns'}
+          <span aria-hidden="true">{isExpanded ? '−' : '+'}</span>
+        </span>
+      </button>
+      {isExpanded ? (
+        <div className="br-original-request__content">
+          {sourceTurns.map((turn) => (
+            <article key={turn.source} className="br-original-request__turn">
+              <h3>{turn.source}</h3>
+              <p>{renderTurnText(turn)}</p>
+            </article>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export default function WorkspacePage() {
   const [originalRequest, setOriginalRequest] = useState('');
+  const [sourceTurns, setSourceTurns] = useState([]);
   const [clientResponse, setClientResponse] = useState('');
   const [activeTab, setActiveTab] = useState(WORKSPACE_TABS[0].id);
-  const [projects, setProjects] = useState([]);
-  const [project, setProject] = useState(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [analysis, setAnalysis] = useState(null);
+  const [projectBrief, setProjectBrief] = useState(null);
+  const [briefOverrides, setBriefOverrides] = useState({});
+  const [checklistItems, setChecklistItems] = useState([]);
   const [isAnalysing, setIsAnalysing] = useState(false);
-  const [loadingLabel, setLoadingLabel] = useState('');
+  const [loadingStage, setLoadingStage] = useState('extracting');
+  const [highlightedEvidence, setHighlightedEvidence] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
 
   const currentPlaceholder = TAB_PLACEHOLDERS[activeTab];
+  const isRequestOutOfSync =
+    Boolean(analysis) && originalRequest.trim() !== (sourceTurns[0]?.text || '');
 
-  useEffect(() => {
-    try {
-      const savedProjects = loadProjectHistory().sort(
-        (left, right) => new Date(right.updatedAt) - new Date(left.updatedAt),
-      );
-      setProjects(savedProjects);
-      if (savedProjects.length) {
-        setProject(savedProjects[0]);
-        setOriginalRequest(savedProjects[0].originalRequest);
-      }
-    } catch (error) {
-      setErrorMessage(error.message);
-    }
-  }, []);
-
-  const persistProject = (updatedProject) => {
-    const updatedProjects = [
-      updatedProject,
-      ...projects.filter((savedProject) => savedProject.id !== updatedProject.id),
-    ].sort((left, right) => new Date(right.updatedAt) - new Date(left.updatedAt));
-    setProject(updatedProject);
-    setProjects(updatedProjects);
-    try {
-      saveProjectHistory(updatedProjects);
-    } catch (error) {
-      setErrorMessage(error.message);
-    }
+  const handleProgress = (stage) => {
+    setLoadingStage(stage);
   };
 
   const handleAnalyseRequest = async () => {
@@ -94,42 +129,36 @@ export default function WorkspacePage() {
 
     setErrorMessage('');
     setIsAnalysing(true);
-    setLoadingLabel('Analysing Original Client Request...');
+    setLoadingStage('extracting');
 
     try {
-      const result = await analyzeClientRequest(trimmed);
-      const now = new Date().toISOString();
-      const id =
-        globalThis.crypto?.randomUUID?.() ||
-        `project-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setHistoryOpen(false);
-      persistProject({
-        id,
-        projectName: (result.projectBrief.projectOverview || trimmed).slice(0, 100),
-        originalRequest: trimmed,
-        analysis: result,
-        checklistItems: createChecklistItems(result.checklist),
-        clientResponses: [],
-        createdAt: now,
-        updatedAt: now,
-      });
+      const result = await analyzeClientRequest(trimmed, handleProgress);
+      setAnalysis(result);
+      setProjectBrief(result.projectBrief);
+      setBriefOverrides({});
+      setChecklistItems(createChecklistItems(result.checklist));
+      setSourceTurns([{ source: 'Request v1', text: trimmed }]);
+      setClientResponse('');
+      setHighlightedEvidence(null);
     } catch (err) {
       setErrorMessage(err.message || 'Failed to analyse the client request.');
     } finally {
       setIsAnalysing(false);
-      setLoadingLabel('');
     }
   };
 
   const handleClientResponseSubmit = async () => {
-    const trimmedRequest = originalRequest.trim();
     const trimmedResponse = clientResponse.trim();
+    const requestSource = sourceTurns[0]?.text || originalRequest.trim();
 
-    if (!trimmedRequest || !project) {
-      setErrorMessage('Please analyse an Original Client Request before submitting a client answer.');
+    if (!requestSource || !analysis) {
+      setErrorMessage('Please analyse the Original Client Request before submitting a client answer.');
       return;
     }
-
+    if (isRequestOutOfSync) {
+      setErrorMessage('The request has changed. Re-analyse it before submitting a client answer.');
+      return;
+    }
     if (!trimmedResponse) {
       setErrorMessage('Please enter a Client Response before clicking Your Client Answer.');
       return;
@@ -137,110 +166,56 @@ export default function WorkspacePage() {
 
     setErrorMessage('');
     setIsAnalysing(true);
-    setLoadingLabel('Updating brief with Client Response...');
+    setLoadingStage('extracting');
 
     try {
       const updated = await submitClientResponse({
-        originalRequest: trimmedRequest,
-        previousAnalysis: project.analysis,
+        originalRequest: requestSource,
+        previousAnalysis: analysis,
         clientResponse: trimmedResponse,
+        sourceTurns,
+        onProgress: handleProgress,
       });
-      const now = new Date().toISOString();
-      persistProject({
-        ...project,
-        analysis: updated,
-        checklistItems: reconcileChecklistItems(
-          project.checklistItems,
-          updated.checklist,
-        ),
-        clientResponses: [
-          ...(project.clientResponses || []),
-          { response: trimmedResponse, createdAt: now },
-        ],
-        updatedAt: now,
-      });
+      setAnalysis(updated);
+      setProjectBrief({ ...updated.projectBrief, ...briefOverrides });
+      setChecklistItems((items) => reconcileChecklistItems(items, updated.checklist));
+      setSourceTurns((turns) => [
+        ...turns,
+        { source: `Client Reply v${turns.length + 1}`, text: trimmedResponse },
+      ]);
       setClientResponse('');
+      setHighlightedEvidence(null);
     } catch (err) {
       setErrorMessage(err.message || 'Failed to update analysis with client response.');
     } finally {
       setIsAnalysing(false);
-      setLoadingLabel('');
     }
+  };
+
+  const handleBriefChange = (field, value) => {
+    setProjectBrief((brief) => ({ ...brief, [field]: value }));
+    setBriefOverrides((overrides) => ({ ...overrides, [field]: value }));
   };
 
   const handleChecklistChange = (id, changes) => {
-    if (!project) return;
-    persistProject({
-      ...project,
-      checklistItems: updateChecklistItem(project.checklistItems, id, changes),
-      updatedAt: new Date().toISOString(),
-    });
+    setChecklistItems((items) => updateChecklistItem(items, id, changes));
   };
 
   const handleChecklistRemove = (id) => {
-    if (!project) return;
-    persistProject({
-      ...project,
-      checklistItems: setChecklistItemRemoved(project.checklistItems, id, true),
-      updatedAt: new Date().toISOString(),
-    });
+    setChecklistItems((items) => setChecklistItemRemoved(items, id, true));
   };
 
   const handleChecklistRestore = (id) => {
-    if (!project) return;
-    persistProject({
-      ...project,
-      checklistItems: setChecklistItemRemoved(project.checklistItems, id, false),
-      updatedAt: new Date().toISOString(),
-    });
+    setChecklistItems((items) => setChecklistItemRemoved(items, id, false));
   };
 
-  const handleChecklistAdd = (requirement, status) => {
-    if (!project) return;
-    persistProject({
-      ...project,
-      checklistItems: [
-        ...project.checklistItems,
-        createManualChecklistItem(requirement, status),
-      ],
-      updatedAt: new Date().toISOString(),
-    });
-  };
-
-  const handleOpenProject = (savedProject) => {
-    setProject(savedProject);
-    setOriginalRequest(savedProject.originalRequest);
-    setClientResponse('');
-    setActiveTab('overview');
-    setHistoryOpen(false);
-    setErrorMessage('');
-  };
-
-  const handleDeleteProject = (savedProject) => {
-    if (!window.confirm(`Delete "${savedProject.projectName}" from project history?`)) {
-      return;
-    }
-    const updatedProjects = projects.filter((item) => item.id !== savedProject.id);
-    try {
-      saveProjectHistory(updatedProjects);
-      setProjects(updatedProjects);
-      if (project?.id === savedProject.id) {
-        setProject(null);
-        setOriginalRequest('');
-        setClientResponse('');
-      }
-    } catch (error) {
-      setErrorMessage(error.message);
-    }
+  const handleChecklistAdd = (requirement) => {
+    setChecklistItems((items) => [...items, createManualChecklistItem(requirement)]);
   };
 
   return (
     <div className="br-workspace">
-      <Navbar
-        variant="workspace"
-        isHistory={historyOpen}
-        onHistory={() => setHistoryOpen((open) => !open)}
-      />
+      <Navbar variant="workspace" />
 
       <main className="br-workspace__main">
         <div className="br-workspace__container">
@@ -258,15 +233,6 @@ export default function WorkspacePage() {
             </div>
           ) : null}
 
-          {historyOpen ? (
-            <HistoryPanel
-              projects={projects}
-              onOpen={handleOpenProject}
-              onDelete={handleDeleteProject}
-            />
-          ) : (
-            <>
-          {/* Top Input Section: Original Client Request */}
           <section className="br-card br-card--primary" aria-labelledby="original-request-heading">
             <div className="br-card__header">
               <div>
@@ -283,7 +249,7 @@ export default function WorkspacePage() {
               className="br-textarea br-textarea--large"
               placeholder="Paste or type the client's original project request here..."
               value={originalRequest}
-              onChange={(e) => setOriginalRequest(e.target.value)}
+              onChange={(event) => setOriginalRequest(event.target.value)}
               rows={7}
               disabled={isAnalysing}
             />
@@ -300,70 +266,88 @@ export default function WorkspacePage() {
             </div>
           </section>
 
-          {/* Secondary Input Section: Client Response */}
-          <section className="br-card br-card--secondary" aria-labelledby="client-response-heading">
-            <div className="br-card__header">
-              <div>
-                <h2 id="client-response-heading" className="br-card__title br-card__title--sm">
-                  Client Response
-                </h2>
-                <p className="br-card__subtitle">
-                  Add follow-up answers or clarifications provided by the client.
-                </p>
-              </div>
-            </div>
+          {isAnalysing && !analysis ? (
+            <section className="br-output-panel br-output-panel--centered">
+              <AnalysisLoading stage={loadingStage} />
+            </section>
+          ) : null}
 
-            <textarea
-              className="br-textarea br-textarea--medium"
-              placeholder="Enter future client clarification answers here..."
-              value={clientResponse}
-              onChange={(e) => setClientResponse(e.target.value)}
-              rows={4}
-              disabled={isAnalysing}
-            />
-
-            <div className="br-card__footer">
-              <button
-                type="button"
-                className="br-btn br-btn--client-answer"
-                onClick={handleClientResponseSubmit}
-                disabled={isAnalysing || !project}
-                title={
-                  project
-                    ? 'Update all tabs using this client response'
-                    : 'Analyse an Original Client Request first'
-                }
+          {analysis ? (
+            <>
+              <section
+                className="br-card br-card--secondary"
+                aria-labelledby="client-response-heading"
               >
-                Your Client Answer
-              </button>
-            </div>
-          </section>
+                <div className="br-card__header">
+                  <div>
+                    <h2
+                      id="client-response-heading"
+                      className="br-card__title br-card__title--sm"
+                    >
+                      Client Response
+                    </h2>
+                    <p className="br-card__subtitle">
+                      {isRequestOutOfSync
+                        ? 'Re-analyse the updated request before submitting a client answer.'
+                        : 'Add follow-up answers or clarifications provided by the client.'}
+                    </p>
+                  </div>
+                </div>
 
-          {/* Navigation Tabs & Content Panel */}
-          <section className="br-output-section" aria-label="Project Analysis Output">
-            <WorkspaceTabs activeTab={activeTab} onSelectTab={setActiveTab} />
+                <textarea
+                  className="br-textarea br-textarea--medium"
+                  placeholder="Enter future client clarification answers here..."
+                  value={clientResponse}
+                  onChange={(event) => setClientResponse(event.target.value)}
+                  rows={4}
+                  disabled={isAnalysing || isRequestOutOfSync}
+                />
 
-            <div
-              role="tabpanel"
-              id={`panel-${activeTab}`}
-              aria-labelledby={`tab-${activeTab}`}
-            >
-              <AnalysisPanel
-                activeTab={activeTab}
-                analysis={project?.analysis || null}
-                checklistItems={project?.checklistItems || []}
-                onChecklistChange={handleChecklistChange}
-                onChecklistRemove={handleChecklistRemove}
-                onChecklistRestore={handleChecklistRestore}
-                onChecklistAdd={handleChecklistAdd}
-                isLoading={isAnalysing}
-                loadingLabel={loadingLabel}
-                placeholder={currentPlaceholder}
-              />
-            </div>
-          </section>
+                <div className="br-card__footer br-card__footer--client-answer">
+                  <button
+                    type="button"
+                    className="br-btn br-btn--client-answer"
+                    onClick={handleClientResponseSubmit}
+                  disabled={isAnalysing || isRequestOutOfSync}
+                    title="Update all tabs using this client response"
+                  >
+                    Your Client Answer
+                  </button>
+                </div>
+              </section>
+
+              <section className="br-output-section" aria-label="Project Analysis Output">
+                <OriginalRequestPanel
+                  sourceTurns={sourceTurns}
+                  highlightedEvidence={highlightedEvidence}
+                />
+                <WorkspaceTabs activeTab={activeTab} onSelectTab={setActiveTab} />
+
+                <div
+                  role="tabpanel"
+                  id={`panel-${activeTab}`}
+                  aria-labelledby={`tab-${activeTab}`}
+                >
+                  <AnalysisPanel
+                    activeTab={activeTab}
+                    analysis={analysis}
+                    projectBrief={projectBrief}
+                    manualBriefFields={Object.keys(briefOverrides)}
+                    onBriefChange={handleBriefChange}
+                    checklistItems={checklistItems}
+                    onChecklistChange={handleChecklistChange}
+                    onChecklistRemove={handleChecklistRemove}
+                    onChecklistRestore={handleChecklistRestore}
+                    onChecklistAdd={handleChecklistAdd}
+                    onEvidenceSelect={setHighlightedEvidence}
+                    isLoading={isAnalysing}
+                    loadingStage={loadingStage}
+                    placeholder={currentPlaceholder}
+                  />
+                </div>
+              </section>
             </>
-          )}
+          ) : null}
         </div>
       </main>
     </div>

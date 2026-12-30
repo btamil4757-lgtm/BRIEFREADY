@@ -9,11 +9,11 @@ The platform analyzes user-provided project descriptions, identifies missing inf
 ## Features
 
 - AI-powered project requirement analysis
-- Identification of missing and unclear requirements
+- Quote-validated confirmed and unclear requirements, with source-turn references
+- Necessary missing decisions kept separate from optional suggestions
 - Structured project brief generation
 - Interactive requirement clarification
 - Editable checklist items with add, archive, restore, and status controls
-- Persistent project history stored locally in the browser
 - Copyable clarification questions and project briefs, plus selectable-text PDF export
 - Evidence-first analysis
 

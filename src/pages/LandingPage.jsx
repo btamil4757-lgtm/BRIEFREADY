@@ -11,7 +11,7 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="br-landing">
+    <div id="top" className="br-landing">
       <Navbar variant="landing" />
 
       <main className="br-hero">
@@ -59,6 +59,29 @@ export default function LandingPage() {
           </section>
         </div>
       </main>
+
+      <section id="about" className="br-landing-info" aria-labelledby="about-heading">
+        <div className="br-landing-info__container">
+          <span className="br-landing-info__label">ABOUT BRIEFREADY</span>
+          <h2 id="about-heading">Clear requirements, from the first conversation.</h2>
+          <p>
+            BriefReady turns client requests into evidence-based project briefs,
+            helping teams identify what is confirmed, unclear, and still missing.
+          </p>
+        </div>
+      </section>
+
+      <section id="features" className="br-landing-info br-landing-info--features" aria-labelledby="features-heading">
+        <div className="br-landing-info__container">
+          <span className="br-landing-info__label">FEATURES</span>
+          <h2 id="features-heading">A clearer path to project readiness.</h2>
+          <ul className="br-landing-features">
+            <li>AI-assisted requirement analysis with supporting evidence.</li>
+            <li>Editable checklists and focused client clarification questions.</li>
+            <li>Shareable project briefs with copy and PDF export.</li>
+          </ul>
+        </div>
+      </section>
     </div>
   );
 }

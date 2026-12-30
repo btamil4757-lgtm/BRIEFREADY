@@ -9,12 +9,9 @@ import {
 } from '../src/services/checklistState.js';
 import {
   createProjectBriefPdf,
+  createProjectBriefPdfFilename,
   formatProjectBrief,
 } from '../src/services/projectBriefExport.js';
-import {
-  loadProjectHistory,
-  saveProjectHistory,
-} from '../src/services/projectHistory.js';
 
 test('checklist reconciliation preserves user edits, archived items, and manual requirements', () => {
   const generated = createChecklistItems([
@@ -34,13 +31,31 @@ test('checklist reconciliation preserves user edits, archived items, and manual 
     status: 'Confirmed',
   });
   const archived = setChecklistItemRemoved(edited, generated[1].id, true);
-  const manual = createManualChecklistItem('Provide tablet layout', 'Confirmed');
+  const manual = createManualChecklistItem({
+    title: 'Provide tablet layout',
+    category: 'Design',
+    status: 'Confirmed',
+  });
 
   const result = reconcileChecklistItems(
     [...archived, manual],
     [
-      { requirement: 'Confirm launch date', status: 'To Be Confirmed', explanation: '' },
-      { requirement: 'Add accessibility review', status: 'To Be Confirmed', explanation: '' },
+      {
+        requirement: 'Confirm launch date',
+        status: 'To Be Confirmed',
+        explanation: '',
+        source: 'Client Reply v2',
+        quote: 'launch date is October',
+        category: 'Timeline',
+      },
+      {
+        requirement: 'Add accessibility review',
+        status: 'To Be Confirmed',
+        explanation: '',
+        source: 'Request v1',
+        quote: 'accessible design',
+        category: 'Constraint',
+      },
     ],
   );
 
@@ -78,33 +93,8 @@ test('checklist reconciliation preserves user edits, archived items, and manual 
       },
     ],
   );
-});
-
-test('project history loads and saves a versioned localStorage record', () => {
-  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  const values = new Map();
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: {
-      getItem: (key) => values.get(key) ?? null,
-      setItem: (key, value) => values.set(key, value),
-    },
-  });
-
-  try {
-    assert.deepEqual(loadProjectHistory(), []);
-    const projects = [{ id: 'project-1', analysis: { projectBrief: {} } }];
-    saveProjectHistory(projects);
-    assert.deepEqual(loadProjectHistory(), projects);
-    values.set('briefready:project-history', '{invalid json');
-    assert.throws(loadProjectHistory, /Could not load project history/);
-  } finally {
-    if (originalStorage) {
-      Object.defineProperty(globalThis, 'localStorage', originalStorage);
-    } else {
-      delete globalThis.localStorage;
-    }
-  }
+  assert.equal(result[0].sourceTurn, 'Client Reply v2');
+  assert.equal(result.at(-1).category, 'Design');
 });
 
 test('brief export includes all sections and creates a paginated selectable-text PDF', () => {
@@ -145,4 +135,28 @@ test('brief export includes all sections and creates a paginated selectable-text
     const objectOffset = Number(xrefLines[index + 2].slice(0, 10));
     assert.ok(pdf.slice(objectOffset).startsWith(`${index} 0 obj`));
   }
+});
+
+test('PDF export includes the latest manually edited brief text', () => {
+  const brief = {
+    projectOverview: 'Edited project overview',
+    objectives: ['Updated objective'],
+    confirmedScope: [],
+    pendingDecisions: [],
+    keyRequirements: [],
+    constraints: [],
+    timelineAndDeliverables: [],
+  };
+  const pdf = createProjectBriefPdf(brief);
+
+  assert.ok(pdf.includes(Buffer.from('Edited project overview', 'ascii').toString('hex').toUpperCase()));
+  assert.ok(pdf.includes(Buffer.from('Updated objective', 'ascii').toString('hex').toUpperCase()));
+});
+
+test('PDF filenames include timestamps to avoid duplicate-looking downloads', () => {
+  const first = createProjectBriefPdfFilename(new Date('2026-12-30T08:45:53.216Z'));
+  const second = createProjectBriefPdfFilename(new Date('2026-12-30T08:45:53.217Z'));
+
+  assert.match(first, /^BriefReady-Project-Brief-\d{14}-\d{3}\.pdf$/);
+  assert.notEqual(first, second);
 });

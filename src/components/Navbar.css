@@ -102,19 +102,6 @@
   transform: translateY(0);
 }
 
-.br-btn--history {
-  background-color: var(--bg-surface);
-  color: var(--deep-aubergine);
-  border: 1px solid var(--border-color);
-  padding: 9px 18px;
-  font-size: 0.9rem;
-}
-
-.br-btn--history:hover {
-  background-color: var(--bg-subtle);
-  border-color: var(--deep-aubergine);
-}
-
 .br-navbar__toggle {
   display: none;
   flex-direction: column;

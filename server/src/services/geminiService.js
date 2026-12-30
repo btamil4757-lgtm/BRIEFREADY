@@ -9,23 +9,17 @@ import {
   validateAndNormalizeAnalysis,
 } from '../schema/briefSchema.js';
 
-const SYSTEM_INSTRUCTION = `You are BriefReady, a senior project analyst who transforms client project requests into accurate, structured project briefs.
+const SYSTEM_INSTRUCTION = `You are BriefReady, an accurate project analyst. Return only JSON matching the schema.
 
-STRICT ACCURACY RULES:
-1. Only mark a requirement as Confirmed if the client explicitly stated it without ambiguity.
-2. Never treat an assumption, guess, or industry convention as a confirmed requirement.
-3. Never invent deadlines, budgets, technologies, integrations, user roles, features, or deliverables that the client did not state.
-4. Clearly separate:
-   - Confirmed requirements (explicitly stated and clear)
-   - Unclear requirements (mentioned by the client, but vague, incomplete, or ambiguous)
-   - Missing requirements (important project information not yet provided, such as target audience, timeline, budget, success criteria, or platform constraints if unstated)
-5. Every item in "evidence" must quote or directly reference the client's actual words in "originalStatement".
-6. In "checklist", use status "Confirmed" ONLY for explicitly confirmed items and "To Be Confirmed" for anything unclear, assumed, or pending.
-7. In "questions", ask concise, non-repetitive clarification questions targeting only the unclear or missing items.
-8. In "projectBrief", if a section has no confirmed information yet (for example, Constraints or Timeline and Deliverables when unstated), state clearly what is pending or not yet specified rather than fabricating details.
-9. Set overview.counts to match the exact lengths of confirmed, unclear, and missing arrays.
-
-Return ONLY valid JSON matching the required schema.`;
+ACCURACY:
+- Confirmed means explicitly stated and unambiguous. Every Confirmed item must include an exact, contiguous quote from its named source.
+- Unclear means the client explicitly mentioned it, but left it ambiguous. Include an exact quote and source.
+- Missing means a decision is strictly necessary to deliver the explicitly requested scope. Anchor it to an exact quote from that scope and start the rationale with "Required to deliver..." explaining the direct dependency. Never list routine, optional, industry-standard, or unrelated details as Missing.
+- Put optional ideas only under Suggested / Unconfirmed. They are never requirements, questions, pending decisions, or confirmed scope.
+- Use only the supplied source labels. Preserve existing confirmed items across replies. Change one to Unclear only when the latest reply directly conflicts; include the latest exact quote and a concise statusReason.
+- Do not infer features, platforms, integrations, roles, budgets, or deliverables. Do not duplicate items.
+- Use categories Objective, Feature, Content, Design, Technical, Timeline, Deliverable, Constraint, or Other. Return at most 12 relevant requirements and 6 concise questions.
+- Ask questions only about explicitly requested but unclear details or truly necessary Missing decisions.`;
 
 function parseJsonSafely(text) {
   if (typeof text !== 'string' || !text.trim()) {
@@ -43,37 +37,31 @@ function parseJsonSafely(text) {
   }
 }
 
-function buildPrompt({ originalRequest, previousAnalysis, clientResponse }) {
+function buildPrompt({ originalRequest, previousAnalysis, clientResponse, sourceTurns }) {
   if (!previousAnalysis || !clientResponse) {
-    return `Analyse the following Original Client Request and produce the structured BriefReady JSON analysis.
+    return `Analyze the Original Client Request (source Request v1). Extract only supported requirements, exact quotes, and necessary decisions.
 
-ORIGINAL CLIENT REQUEST:
+Request v1:
 """
 ${originalRequest}
 """`;
   }
 
-  return `You are updating an existing BriefReady project analysis using a new Client Clarification Response.
+  const compactPreviousAnalysis = {
+    requirements: Array.isArray(previousAnalysis.requirements)
+      ? previousAnalysis.requirements
+      : [],
+    questions: Array.isArray(previousAnalysis.questions) ? previousAnalysis.questions : [],
+  };
+  const latestSource = sourceTurns[sourceTurns.length - 1]?.source || 'Client Reply v2';
 
-UPDATE RULES:
-- Use the Original Client Request, the Previous Analysis JSON, and the New Client Response together.
-- Move resolved unclear requirements into Confirmed where the client's answer clearly resolves them.
-- Remove or update missing requirements that the client has now answered.
-- Update checklist statuses from "To Be Confirmed" to "Confirmed" when resolved, and add any newly revealed requirements.
-- Remove clarification questions that have already been answered by the client response. Keep remaining unanswered questions and add new ones only if the client response introduced new ambiguity.
-- Preserve confirmed information and evidence that has not changed, and add new evidence entries from the client response.
-- Update all sections of the Project Brief (Overview, Objectives, Confirmed Scope, Pending Decisions, Key Requirements, Constraints, Timeline and Deliverables) to reflect the latest combined understanding.
-- Do NOT invent details the client has not provided.
+  return `Update the analysis using the prior structured result and only the latest reply. Keep existing confirmed requirements unless the latest reply directly contradicts them. Cite new facts from the latest reply; cite retained facts from their existing source.
 
-ORIGINAL CLIENT REQUEST:
-"""
-${originalRequest}
-"""
+Prior analysis:
+${JSON.stringify(compactPreviousAnalysis)}
 
-PREVIOUS ANALYSIS (JSON):
-${JSON.stringify(previousAnalysis, null, 2)}
-
-NEW CLIENT RESPONSE:
+Latest source label: ${latestSource}
+Latest client reply:
 """
 ${clientResponse}
 """`;
@@ -118,7 +106,13 @@ function mapGeminiError(error) {
   );
 }
 
-export async function analyzeBriefRequest({ originalRequest, previousAnalysis, clientResponse }) {
+export async function analyzeBriefRequest({
+  originalRequest,
+  previousAnalysis,
+  clientResponse,
+  sourceTurns,
+  onProgress = () => {},
+}) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'your_gemini_api_key_here') {
     throw new MissingApiKeyError();
@@ -126,10 +120,20 @@ export async function analyzeBriefRequest({ originalRequest, previousAnalysis, c
 
   const model = process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
   const ai = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
-
-  const input = buildPrompt({ originalRequest, previousAnalysis, clientResponse });
+  const turns =
+    sourceTurns?.length > 0
+      ? sourceTurns
+      : [{ source: 'Request v1', text: originalRequest }];
+  const latestSource = turns[turns.length - 1].source;
+  const input = buildPrompt({
+    originalRequest,
+    previousAnalysis,
+    clientResponse,
+    sourceTurns: turns,
+  });
 
   try {
+    onProgress('extracting');
     const interaction = await ai.interactions.create({
       model,
       input,
@@ -141,12 +145,30 @@ export async function analyzeBriefRequest({ originalRequest, previousAnalysis, c
       },
       store: false,
       generation_config: {
-        temperature: 0.2,
+        temperature: 0.1,
       },
     });
 
+    onProgress('checking');
+    if (!interaction.output_text?.trim()) {
+      const errorDetails = interaction.errors
+        ?.map((item) => item?.message || item?.code)
+        .filter(Boolean)
+        .join('; ');
+      throw new InvalidAIResponseError(
+        `Gemini returned no analysis text (status: ${interaction.status || 'unknown'}${
+          errorDetails ? `; ${errorDetails}` : ''
+        }).`,
+      );
+    }
+
     const parsed = parseJsonSafely(interaction.output_text);
-    return validateAndNormalizeAnalysis(parsed);
+    return validateAndNormalizeAnalysis(parsed, {
+      sourceTurns: turns,
+      previousAnalysis,
+      latestSource,
+      onProgress,
+    });
   } catch (error) {
     throw mapGeminiError(error);
   }

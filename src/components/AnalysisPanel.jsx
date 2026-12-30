@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import AnalysisLoading from './AnalysisLoading';
 import {
   downloadProjectBriefPdf,
   formatProjectBrief,
 } from '../services/projectBriefExport';
+import { REQUIREMENT_CATEGORIES } from '../services/checklistState';
 import './AnalysisPanel.css';
 
 function EmptyListNote({ text }) {
@@ -10,7 +12,17 @@ function EmptyListNote({ text }) {
 }
 
 function OverviewView({ overview }) {
-  const { confirmed, unclear, missing, counts } = overview;
+  const { confirmed, unclear, missing, suggested, counts } = overview;
+  const groups = [
+    { title: 'Confirmed Requirements', items: confirmed, className: '' },
+    { title: 'Unclear Requirements', items: unclear, className: 'br-overview-group--unclear' },
+    { title: 'Missing Decisions', items: missing, className: 'br-overview-group--missing' },
+    {
+      title: 'Suggested / Unconfirmed',
+      items: suggested,
+      className: 'br-overview-group--suggested',
+    },
+  ];
 
   return (
     <div className="br-analysis">
@@ -30,50 +42,32 @@ function OverviewView({ overview }) {
       </div>
 
       <div className="br-overview-grid">
-        <div className="br-overview-group">
-          <h3 className="br-section-heading">Confirmed Requirements</h3>
-          {confirmed.length > 0 ? (
-            <ul className="br-bullet-list">
-              {confirmed.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          ) : (
-            <EmptyListNote text="No requirements explicitly confirmed yet." />
-          )}
-        </div>
-
-        <div className="br-overview-group">
-          <h3 className="br-section-heading">Unclear Requirements</h3>
-          {unclear.length > 0 ? (
-            <ul className="br-bullet-list br-bullet-list--unclear">
-              {unclear.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          ) : (
-            <EmptyListNote text="No ambiguous or unclear requirements remaining." />
-          )}
-        </div>
-
-        <div className="br-overview-group">
-          <h3 className="br-section-heading">Missing Requirements</h3>
-          {missing.length > 0 ? (
-            <ul className="br-bullet-list br-bullet-list--missing">
-              {missing.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          ) : (
-            <EmptyListNote text="No missing information identified." />
-          )}
-        </div>
+        {groups.map((group) => (
+          <div key={group.title} className={`br-overview-group ${group.className}`}>
+            <h3 className="br-section-heading">{group.title}</h3>
+            {group.items.length > 0 ? (
+              <ul className="br-bullet-list">
+                {group.items.map((item, index) => (
+                  <li key={`${item}-${index}`}>{item}</li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyListNote
+                text={
+                  group.title === 'Suggested / Unconfirmed'
+                    ? 'No optional suggestions.'
+                    : `No ${group.title.toLowerCase()} identified.`
+                }
+              />
+            )}
+          </div>
+        ))}
       </div>
     </div>
   );
 }
 
-function EvidenceView({ evidence }) {
+function EvidenceView({ evidence, onEvidenceSelect }) {
   if (evidence.length === 0) {
     return <EmptyListNote text="No supporting evidence items were extracted." />;
   }
@@ -81,25 +75,38 @@ function EvidenceView({ evidence }) {
   return (
     <div className="br-analysis">
       <div className="br-evidence-list">
-        {evidence.map((item, idx) => (
-          <article key={idx} className="br-evidence-item">
+        {evidence.map((item, index) => (
+          <button
+            key={`${item.source}-${item.originalStatement}-${index}`}
+            type="button"
+            className="br-evidence-item"
+            onClick={() =>
+              onEvidenceSelect({ source: item.source, quote: item.originalStatement })
+            }
+            aria-label={`Show quote from ${item.source} in Original Request`}
+          >
             <div className="br-evidence-item__quote">
-              <span className="br-field-label">Original Client Statement</span>
+              <span className="br-field-label">Supporting Client Quote</span>
               <blockquote>“{item.originalStatement}”</blockquote>
+              <span className="br-evidence-item__source">{item.source}</span>
             </div>
             <div className="br-evidence-item__details">
               <div>
                 <span className="br-field-label">Extracted Requirement</span>
                 <p className="br-evidence-item__req">{item.extractedRequirement}</p>
               </div>
+              <div className="br-evidence-item__metadata">
+                <span>{item.status}</span>
+                <span>{item.category}</span>
+              </div>
               {item.evidence ? (
                 <div>
-                  <span className="br-field-label">Relevant Evidence</span>
+                  <span className="br-field-label">Reason</span>
                   <p className="br-evidence-item__note">{item.evidence}</p>
                 </div>
               ) : null}
             </div>
-          </article>
+          </button>
         ))}
       </div>
     </div>
@@ -126,17 +133,19 @@ function ChecklistView({
   onChecklistAdd,
 }) {
   const [isAdding, setIsAdding] = useState(false);
-  const [newRequirement, setNewRequirement] = useState('');
+  const [newTitle, setNewTitle] = useState('');
+  const [newCategory, setNewCategory] = useState('Feature');
   const [newStatus, setNewStatus] = useState('To Be Confirmed');
   const activeItems = checklistItems.filter((item) => !item.removed);
   const removedItems = checklistItems.filter((item) => item.removed);
 
   const addRequirement = (event) => {
     event.preventDefault();
-    const requirement = newRequirement.trim();
-    if (!requirement) return;
-    onChecklistAdd(requirement, newStatus);
-    setNewRequirement('');
+    const title = newTitle.trim();
+    if (!title) return;
+    onChecklistAdd({ title, category: newCategory, status: newStatus });
+    setNewTitle('');
+    setNewCategory('Feature');
     setNewStatus('To Be Confirmed');
     setIsAdding(false);
   };
@@ -165,7 +174,9 @@ function ChecklistView({
           <p className="br-checklist__desc">{item.explanation}</p>
         ) : null}
         <span className="br-checklist__source">
-          {item.source === 'manual' ? 'Added by you' : 'AI generated'}
+          {item.source === 'manual'
+            ? `Added by you · ${item.category}`
+            : `${item.sourceTurn} · ${item.category}`}
         </span>
       </div>
       <div className="br-checklist__controls">
@@ -212,7 +223,9 @@ function ChecklistView({
       <div className="br-checklist-heading">
         <div>
           <h3 className="br-section-heading">Requirements</h3>
-          <p className="br-analysis__empty-note">Edit text or status; changes are saved automatically.</p>
+          <p className="br-analysis__empty-note">
+            Edit text or status; changes are saved automatically.
+          </p>
         </div>
         <button
           type="button"
@@ -225,17 +238,32 @@ function ChecklistView({
 
       {isAdding ? (
         <form className="br-checklist-add" onSubmit={addRequirement}>
-          <label className="br-sr-only" htmlFor="new-checklist-requirement">
-            Requirement
+          <label className="br-sr-only" htmlFor="new-checklist-title">
+            Requirement title
           </label>
           <input
-            id="new-checklist-requirement"
+            id="new-checklist-title"
             className="br-checklist__edit"
             autoFocus
-            value={newRequirement}
-            onChange={(event) => setNewRequirement(event.target.value)}
-            placeholder="Enter a requirement"
+            value={newTitle}
+            onChange={(event) => setNewTitle(event.target.value)}
+            placeholder="Requirement title"
           />
+          <label className="br-sr-only" htmlFor="new-checklist-category">
+            Requirement category
+          </label>
+          <select
+            id="new-checklist-category"
+            className="br-checklist__status-select"
+            value={newCategory}
+            onChange={(event) => setNewCategory(event.target.value)}
+          >
+            {REQUIREMENT_CATEGORIES.map((category) => (
+              <option key={category} value={category}>
+                {category}
+              </option>
+            ))}
+          </select>
           <label className="br-sr-only" htmlFor="new-checklist-status">
             Requirement status
           </label>
@@ -251,7 +279,7 @@ function ChecklistView({
           <button
             type="submit"
             className="br-action-btn br-action-btn--primary"
-            disabled={!newRequirement.trim()}
+            disabled={!newTitle.trim()}
           >
             Add
           </button>
@@ -318,9 +346,9 @@ function QuestionsView({ questions, copyNotice, onCopy }) {
         </button>
       </div>
       <ol className="br-questions-list">
-        {questions.map((item, idx) => (
-          <li key={idx} className="br-question-item">
-            <span className="br-question-item__num">{idx + 1}</span>
+        {questions.map((item, index) => (
+          <li key={`${item.question}-${index}`} className="br-question-item">
+            <span className="br-question-item__num">{index + 1}</span>
             <div className="br-question-item__body">
               <p className="br-question-item__text">{item.question}</p>
               {item.reason ? (
@@ -331,7 +359,7 @@ function QuestionsView({ questions, copyNotice, onCopy }) {
               type="button"
               className="br-inline-btn"
               onClick={() => onCopy(item.question, 'single')}
-              aria-label={`Copy question ${idx + 1}`}
+              aria-label={`Copy question ${index + 1}`}
             >
               Copy
             </button>
@@ -342,24 +370,91 @@ function QuestionsView({ questions, copyNotice, onCopy }) {
   );
 }
 
-function BriefSectionList({ title, items }) {
+function EditableBriefSection({ title, field, content, edited, onSave, fullWidth = false }) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const isList = Array.isArray(content);
+
+  const beginEditing = () => {
+    setDraft(isList ? content.join('\n') : content);
+    setIsEditing(true);
+  };
+
+  const save = () => {
+    onSave(field, isList ? draft.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) : draft.trim());
+    setIsEditing(false);
+  };
+
   return (
-    <div className="br-brief-section">
-      <h3 className="br-section-heading">{title}</h3>
-      {items.length > 0 ? (
-        <ul className="br-bullet-list">
-          {items.map((item, idx) => (
-            <li key={idx}>{item}</li>
-          ))}
-        </ul>
+    <section
+      className={`br-brief-section ${fullWidth ? 'br-brief-section--full' : ''}`}
+      aria-label={title}
+    >
+      <div className="br-brief-section__heading">
+        <h3 className="br-section-heading">{title}</h3>
+        {edited ? <span className="br-manual-badge">Edited by you</span> : null}
+        {!isEditing ? (
+          <button type="button" className="br-inline-btn" onClick={beginEditing}>
+            Edit
+          </button>
+        ) : null}
+      </div>
+
+      {isEditing ? (
+        <div className="br-brief-edit">
+          <label className="br-sr-only" htmlFor={`brief-edit-${field}`}>
+            Edit {title}
+          </label>
+          <textarea
+            id={`brief-edit-${field}`}
+            className="br-brief-edit__input"
+            rows={Math.max(3, isList ? content.length + 1 : 4)}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <div className="br-brief-edit__actions">
+            <button type="button" className="br-action-btn br-action-btn--primary" onClick={save}>
+              Save
+            </button>
+            <button type="button" className="br-action-btn" onClick={() => setIsEditing(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : isList ? (
+        content.length > 0 ? (
+          <ul className="br-bullet-list">
+            {content.map((item, index) => (
+              <li key={`${item}-${index}`}>{item}</li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyListNote text="Not specified yet." />
+        )
       ) : (
-        <EmptyListNote text="Not specified yet." />
+        <p className="br-brief-overview">{content || 'Not specified yet.'}</p>
       )}
-    </div>
+    </section>
   );
 }
 
-function ProjectBriefView({ projectBrief, copyNotice, onCopy, onDownload }) {
+function ProjectBriefView({
+  projectBrief,
+  manualBriefFields,
+  onBriefChange,
+  copyNotice,
+  onCopy,
+  onDownload,
+}) {
+  const sections = [
+    ['Objectives', 'objectives'],
+    ['Confirmed Scope', 'confirmedScope'],
+    ['Pending Decisions', 'pendingDecisions'],
+    ['Key Requirements', 'keyRequirements'],
+    ['Constraints', 'constraints'],
+    ['Timeline and Deliverables', 'timelineAndDeliverables'],
+  ];
+
   return (
     <div className="br-analysis br-brief">
       <div className="br-view-actions">
@@ -381,21 +476,26 @@ function ProjectBriefView({ projectBrief, copyNotice, onCopy, onDownload }) {
           Download as PDF
         </button>
       </div>
-      <div className="br-brief-section br-brief-section--full">
-        <h3 className="br-section-heading">Project Overview</h3>
-        <p className="br-brief-overview">{projectBrief.projectOverview}</p>
-      </div>
 
+      <EditableBriefSection
+        title="Project Overview"
+        field="projectOverview"
+        content={projectBrief.projectOverview}
+        edited={manualBriefFields.includes('projectOverview')}
+        onSave={onBriefChange}
+        fullWidth
+      />
       <div className="br-brief-grid">
-        <BriefSectionList title="Objectives" items={projectBrief.objectives} />
-        <BriefSectionList title="Confirmed Scope" items={projectBrief.confirmedScope} />
-        <BriefSectionList title="Pending Decisions" items={projectBrief.pendingDecisions} />
-        <BriefSectionList title="Key Requirements" items={projectBrief.keyRequirements} />
-        <BriefSectionList title="Constraints" items={projectBrief.constraints} />
-        <BriefSectionList
-          title="Timeline and Deliverables"
-          items={projectBrief.timelineAndDeliverables}
-        />
+        {sections.map(([title, field]) => (
+          <EditableBriefSection
+            key={field}
+            title={title}
+            field={field}
+            content={projectBrief[field]}
+            edited={manualBriefFields.includes(field)}
+            onSave={onBriefChange}
+          />
+        ))}
       </div>
     </div>
   );
@@ -404,13 +504,17 @@ function ProjectBriefView({ projectBrief, copyNotice, onCopy, onDownload }) {
 export default function AnalysisPanel({
   activeTab,
   analysis,
+  projectBrief,
+  manualBriefFields,
+  onBriefChange,
   checklistItems,
   onChecklistChange,
   onChecklistRemove,
   onChecklistRestore,
   onChecklistAdd,
+  onEvidenceSelect,
   isLoading,
-  loadingLabel,
+  loadingStage,
   placeholder,
 }) {
   const [copyNotice, setCopyNotice] = useState('');
@@ -426,7 +530,7 @@ export default function AnalysisPanel({
 
   const handleDownload = () => {
     try {
-      downloadProjectBriefPdf(analysis.projectBrief);
+      downloadProjectBriefPdf(projectBrief);
       setCopyNotice('PDF downloaded.');
     } catch (error) {
       setCopyNotice(`PDF download failed: ${error.message}`);
@@ -436,13 +540,7 @@ export default function AnalysisPanel({
   if (isLoading) {
     return (
       <div className="br-output-panel br-output-panel--centered">
-        <div className="br-loading">
-          <span className="br-spinner" aria-hidden="true" />
-          <p className="br-loading__title">{loadingLabel || 'Analysing request...'}</p>
-          <p className="br-loading__subtitle">
-            Gemini AI is reviewing the client details and structuring your brief.
-          </p>
-        </div>
+        <AnalysisLoading stage={loadingStage} />
       </div>
     );
   }
@@ -462,7 +560,9 @@ export default function AnalysisPanel({
   return (
     <div className="br-output-panel">
       {activeTab === 'overview' && <OverviewView overview={analysis.overview} />}
-      {activeTab === 'evidence' && <EvidenceView evidence={analysis.evidence} />}
+      {activeTab === 'evidence' && (
+        <EvidenceView evidence={analysis.evidence} onEvidenceSelect={onEvidenceSelect} />
+      )}
       {activeTab === 'checklist' && (
         <ChecklistView
           checklistItems={checklistItems}
@@ -479,14 +579,16 @@ export default function AnalysisPanel({
           onCopy={handleCopy}
         />
       )}
-      {activeTab === 'project-brief' && (
+      {activeTab === 'project-brief' && projectBrief ? (
         <ProjectBriefView
-          projectBrief={analysis.projectBrief}
+          projectBrief={projectBrief}
+          manualBriefFields={manualBriefFields}
+          onBriefChange={onBriefChange}
           copyNotice={copyNotice}
           onCopy={(text) => handleCopy(text)}
           onDownload={handleDownload}
         />
-      )}
+      ) : null}
     </div>
   );
 }
